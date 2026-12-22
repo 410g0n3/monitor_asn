@@ -122,3 +122,6 @@ Open your user's crontab (`crontab -e`):
 
 - `0`: completed successfully (with or without changes).
 - `1`: missing dependencies, invalid configuration, RIPEstat API failure, another instance already running (`flock`), or Telegram delivery failure (in which case state files are not updated so the alert is retried on the next run).
+
+## Recomendations
+For a more professional tool, check out: https://github.com/nttgin/BGPalerter
