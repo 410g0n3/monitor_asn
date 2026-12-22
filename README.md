@@ -1,60 +1,60 @@
 # monitor_asn
 
-Monitor en Bash para vigilar los **prefijos BGP anunciados** y el **estado RPKI/ROA** de un ASN mediante la API de RIPEstat, enviando alertas a **Telegram** únicamente cuando se detectan cambios.
+A Bash monitor that tracks **announced BGP prefixes** and **RPKI/ROA validation status** for an ASN using the RIPEstat API, sending **Telegram** alerts only when changes are detected.
 
-## Características
+## Features
 
-- **Control de cambios en prefijos:** detecta altas (`[+]`) y bajas (`[-]`) respecto a la ejecución anterior.
-- **Validación RPKI/ROA con estado:** comprueba cada prefijo anunciado contra `rpki-validation` y notifica solo cambios de estado (`[ALERT]`, `[API_ERROR]`, `[FIXED]`, `[WITHDRAWN]`).
-- **Aviso inicial de línea base:** si en la primera ejecución ya existen prefijos con ROA no válido o error de consulta, envía un reporte inicial.
-- **Tolerante a fallos:** timeouts y reintentos en `curl`, verificación real de la respuesta de Telegram (`"ok": true`), recorte automático de mensajes por debajo del límite de 4096 caracteres y código de salida `1` ante fallos para alertar a `cron`/`systemd`.
-- **Seguro para producción:** bloqueo de concurrencia con `flock`, normalización de ASN (acepta `65002` o `AS65002`) y directorio de estado independiente.
+- **Prefix change tracking:** detects newly announced (`[+]`) and withdrawn (`[-]`) prefixes compared to the previous run.
+- **Stateful RPKI/ROA validation:** checks every announced prefix against `rpki-validation` and notifies only on status changes (`[ALERT]`, `[API_ERROR]`, `[FIXED]`, `[WITHDRAWN]`).
+- **Initial baseline alert:** if any announced prefixes already have an invalid ROA or API error on the first run, an initial report is sent.
+- **Fault-tolerant:** `curl` timeouts and retries, real Telegram API response verification (`"ok": true`), automatic message truncation below the 4096-character limit, and exit code `1` on failures so `cron`/`systemd` can detect issues.
+- **Production-ready:** concurrency locking via `flock`, ASN normalization (accepts `65002` or `AS65002`), and a dedicated state directory.
 
-## Requisitos
+## Requirements
 
-Asegúrate de tener instaladas las siguientes utilidades (el script las verifica al arrancar):
+Make sure the following utilities are installed (the script checks for them on startup):
 
 - `bash`
 - `curl`
 - `jq`
 - `diff`, `cmp`, `sort`, `sed`, `grep`, `awk`
-- `flock` (incluido en `util-linux`)
+- `flock` (part of `util-linux`)
 
-En Debian/Ubuntu:
+On Debian/Ubuntu:
 
 ```bash
 sudo apt update && sudo apt install -y curl jq diffutils util-linux gawk
 ```
 
-## Instalación
+## Installation
 
-1. Copia el script a `/usr/local/bin` y dale permisos de ejecución:
+1. Copy the script to `/usr/local/bin` with executable permissions:
 
 ```bash
 sudo install -m 0755 monitor_asn.sh /usr/local/bin/monitor_asn.sh
 ```
 
-2. Crea los directorios de configuración y estado:
+2. Create the configuration and state directories:
 
 ```bash
 sudo mkdir -p /etc/monitor_asn /var/lib/monitor_asn
 ```
 
-3. Comprueba la sintaxis del script:
+3. Verify the script syntax:
 
 ```bash
 bash -n /usr/local/bin/monitor_asn.sh
 ```
 
-## Configuración
+## Configuration
 
-Crea el archivo `/etc/monitor_asn/env` (o un `.env` junto al script si prefieres ejecución local):
+Create `/etc/monitor_asn/env` (or a `.env` file next to the script for local execution):
 
 ```bash
 sudo nano /etc/monitor_asn/env
 ```
 
-Contenido:
+Content:
 
 ```bash
 ASN="AS65002"
@@ -63,59 +63,62 @@ TELEGRAM_CHAT_ID="-1001234567890"
 STATE_DIR="/var/lib/monitor_asn"
 ```
 
-Protege el archivo para que solo el usuario que ejecuta el monitor pueda leer el token:
+Set ownership and permissions so only the user running the monitor can read the token and write state files:
 
 ```bash
 sudo chown -R "$USER":"$USER" /etc/monitor_asn /var/lib/monitor_asn
 chmod 600 /etc/monitor_asn/env
 ```
 
-### Variables disponibles
+### Available variables
 
-| Variable | Obligatoria | Descripción | Valor por defecto |
+| Variable | Required | Description | Default |
 | --- | --- | --- | --- |
-| `ASN` | Sí | Número de ASN a monitorizar (con o sin prefijo `AS`). | — |
-| `TELEGRAM_BOT_TOKEN` | Sí | Token del bot obtenido con `@BotFather`. | — |
-| `TELEGRAM_CHAT_ID` | Sí | ID del chat o grupo destino. | — |
-| `STATE_DIR` | No | Directorio escribible donde se guardan los archivos de estado y el lockfile. | `/var/lib/monitor_asn` |
-| `ENV_FILE` | No | Ruta al archivo de variables de entorno. | `.env` junto al script |
+| `ASN` | Yes | ASN number to monitor (with or without the `AS` prefix). | — |
+| `TELEGRAM_BOT_TOKEN` | Yes | Bot token obtained from `@BotFather`. | — |
+| `TELEGRAM_CHAT_ID` | Yes | Target chat or group ID. | — |
+| `STATE_DIR` | No | Writable directory for state files and the lockfile. | `/var/lib/monitor_asn` |
+| `ENV_FILE` | No | Path to the environment file. | `.env` next to script, then `/etc/monitor_asn/env` |
 
-## Ejecución manual (primera prueba)
+## Manual run (initial test)
 
-Ejecuta el script una primera vez para generar la línea base en `STATE_DIR`:
+Run the script once to generate the baseline in `STATE_DIR`:
 
 ```bash
-ENV_FILE=/etc/monitor_asn/env /usr/local/bin/monitor_asn.sh
+/usr/local/bin/monitor_asn.sh
 ```
 
-En este primer arranque:
-- Se crean `old_prefixes_<ASN>.txt` y `old_roas_<ASN>.txt`.
-- Si ya hay prefijos con ROA no válido o error de API, recibirás una alerta inicial en Telegram.
+On this first run:
+- `old_prefixes_<ASN>.txt` and `old_roas_<ASN>.txt` are created.
+- If there are already prefixes with an invalid ROA or API error, you will receive an initial Telegram alert.
 
-## Automatización cada hora (`cron`)
+To simulate the clean `cron` environment before scheduling:
 
-Abre el crontab del usuario que ejecutará el monitor (`crontab -e`):
+```bash
+env -i PATH=/usr/bin:/bin /usr/local/bin/monitor_asn.sh
+```
+
+## Hourly automation (`cron`)
+
+Open your user's crontab (`crontab -e`):
 
 ```cron
 0 * * * * /usr/local/bin/monitor_asn.sh >> /var/lib/monitor_asn/monitor_asn.log 2>&1
 ```
 
-## Significado de las alertas
+## Alert reference
 
-### Prefijos anunciados
-- `[+] <prefijo>`: prefijo nuevo anunciado por el ASN.
-- `[-] <prefijo>`: prefijo retirado (dejó de anunciarse).
+### Announced prefixes
+- `[+] <prefix>`: newly announced prefix for the ASN.
+- `[-] <prefix>`: withdrawn prefix (no longer announced).
 
-### Estado RPKI/ROA
-- `[ALERT] <prefijo> (<estado>)`: el prefijo pasó a estado `invalid_asn`, `invalid_length` o `unknown`.
-- `[API_ERROR] <prefijo>`: RIPEstat no devolvió una respuesta válida al comprobar ese prefijo.
-- `[FIXED] <prefijo>`: el prefijo sigue anunciado y ahora su ROA es `valid`.
-- `[WITHDRAWN] <prefijo>`: el prefijo tenía una incidencia ROA y dejó de anunciarse.
+### RPKI/ROA status
+- `[ALERT] <prefix> (<status>)`: prefix transitioned to `invalid_asn`, `invalid_length`, or `unknown`.
+- `[API_ERROR] <prefix>`: RIPEstat did not return a valid response when checking this prefix.
+- `[FIXED] <prefix>`: prefix is still announced and its ROA is now `valid`.
+- `[WITHDRAWN] <prefix>`: prefix previously had an ROA issue and is no longer announced.
 
-## Códigos de salida
+## Exit codes
 
-- `0`: ejecución completada correctamente (con o sin cambios).
-- `1`: error de dependencias, configuración inválida, fallo consultando RIPEstat, instancia ya en ejecución (`flock`) o error al enviar una alerta a Telegram (en cuyo caso no se actualiza el estado para reintentar en la siguiente ejecución).
-
-## Recomendations
-For a more professional tool, check out: https://github.com/nttgin/BGPalerter
+- `0`: completed successfully (with or without changes).
+- `1`: missing dependencies, invalid configuration, RIPEstat API failure, another instance already running (`flock`), or Telegram delivery failure (in which case state files are not updated so the alert is retried on the next run).
